@@ -1,0 +1,18 @@
+{
+  "name": "exyone-web-assets",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser assets for exyone's blog, published through jsDelivr GitHub CDN",
+  "scripts": {
+    "build": "npm run build:js && npm run build:css",
+    "build:js": "esbuild src/jekyll-enhance/main.ts --bundle --format=iife --target=es2019 --minify --legal-comments=none --outfile=dist/js/jekyll-enhance.min.js",
+    "build:css": "esbuild src/jekyll-enhance/styles.css --minify --outfile=dist/css/jekyll-enhance.min.css",
+    "watch": "npm run build:js -- --watch --sourcemap",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

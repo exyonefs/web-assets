@@ -1,0 +1,126 @@
+name: Release
+
+# Build the js/css bundles, commit dist/ and publish a version tag + GitHub
+# Release. jsDelivr serves files from a repository ref, so dist/ must exist at
+# the tag before the blog updates its CDN URLs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (semver, e.g. 1.0.1). Defaults to package.json version.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Verify artifacts
+        run: |
+          set -e
+          for f in dist/js/jekyll-enhance.min.js dist/css/jekyll-enhance.min.css; do
+            if [ ! -s "$f" ]; then
+              echo "Missing build artifact: $f" >&2
+              exit 1
+            fi
+            echo "$f: $(wc -c < "$f") bytes"
+          done
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -e
+          input="${{ inputs.version }}"
+          if [ -n "$input" ]; then
+            version="${input#v}"
+          else
+            version="$(node -p "require('./package.json').version")"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$'; then
+            echo "Invalid version: $version" >&2
+            exit 1
+          fi
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Commit built assets
+        run: |
+          set -e
+          git add dist/js/jekyll-enhance.min.js dist/css/jekyll-enhance.min.css
+          if git diff --cached --quiet; then
+            echo "No asset changes."
+          else
+            git commit -m "chore: build assets ${{ steps.version.outputs.tag }}"
+          fi
+
+      - name: Publish tag and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -e
+          git push origin HEAD:main
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists on remote; skipping creation." >&2
+          else
+            git tag -a "$TAG" -m "Assets $TAG"
+            git push origin "$TAG"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/js/jekyll-enhance.min.js \
+              dist/css/jekyll-enhance.min.css \
+              --clobber
+          else
+            gh release create "$TAG" \
+              dist/js/jekyll-enhance.min.js \
+              dist/css/jekyll-enhance.min.css \
+              --title "$TAG" \
+              --generate-notes
+          fi
+
+      - name: Summary
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          base="https://cdn.jsdelivr.net/gh/${{ github.repository }}@$TAG"
+          {
+            echo "### Published $TAG"
+            echo ""
+            echo "- JS:  \`$base/dist/js/jekyll-enhance.min.js\`"
+            echo "- CSS: \`$base/dist/css/jekyll-enhance.min.css\`"
+          } >> "$GITHUB_STEP_SUMMARY"
